@@ -55,7 +55,7 @@ func main() {
 	offset := startOffset
 	for {
 		if current < 0 || current >= len(chapters) {
-			current = showChapterMenu(chapters, reader)
+			current = showChapterMenu(chapters, current, reader)
 			if current < 0 {
 				break
 			}
@@ -105,50 +105,53 @@ func main() {
 	}
 }
 
-func showChapterMenu(chapters []epub.Chapter, reader *bufio.Reader) int {
+func showChapterMenu(chapters []epub.Chapter, current int, reader *bufio.Reader) int {
 	const pageSize = 20
 	page := 0
+	if current >= 0 {
+		page = current / pageSize
+	}
 	totalPages := (len(chapters) + pageSize - 1) / pageSize
 
 	for {
+		clearScreen()
 		start := page * pageSize
 		end := start + pageSize
 		if end > len(chapters) {
 			end = len(chapters)
 		}
 
-		fmt.Printf("\nChapters (page %d/%d):\n", page+1, totalPages)
+		fmt.Printf("Table of Contents (page %d/%d)\n\n", page+1, totalPages)
 		for i := start; i < end; i++ {
-			fmt.Printf("  %3d. %s\n", i+1, truncate(chapters[i].Title, 60))
+			marker := "  "
+			if i == current {
+				marker = "→ "
+			}
+			fmt.Printf("%s%3d. %s\n", marker, i+1, truncate(chapters[i].Title, 55))
 		}
 
-		fmt.Print("\nEnter chapter number, n=next page, p=prev page, q=quit: ")
+		fmt.Print("\n[number] jump   n/p page   q/m back: ")
 		input, _ := reader.ReadString('\n')
 		input = strings.TrimSpace(strings.ToLower(input))
 
-		if input == "q" || input == "quit" || input == "exit" {
-			return -1
+		if input == "q" || input == "quit" || input == "m" || input == "" {
+			return current // stay on current
 		}
 		if input == "n" || input == "next" {
 			if page+1 < totalPages {
 				page++
-			} else {
-				fmt.Println("Already on last page.")
 			}
 			continue
 		}
 		if input == "p" || input == "prev" {
 			if page > 0 {
 				page--
-			} else {
-				fmt.Println("Already on first page.")
 			}
 			continue
 		}
 
 		n, err := strconv.Atoi(input)
 		if err != nil || n < 1 || n > len(chapters) {
-			fmt.Println("Invalid input. Enter a chapter number, n, p, or q.")
 			continue
 		}
 		return n - 1
@@ -159,11 +162,8 @@ func showChapterMenu(chapters []epub.Chapter, reader *bufio.Reader) int {
 // Returns the action and the last offset that was displayed.
 func readChapter(chapters []epub.Chapter, idx, startOffset int, reader *bufio.Reader) (string, int) {
 	ch := chapters[idx]
-	fmt.Printf("\n=== %s ===\n", ch.Title)
-	fmt.Println("(n=next chapter, p=prev chapter, m=menu, q=quit)")
-
 	lines := strings.Split(ch.Content, "\n")
-	pageSize := getPageSize()
+	pageSize, twoCol, colWidth := getLayout()
 
 	// Clamp offset
 	if startOffset < 0 {
@@ -175,18 +175,72 @@ func readChapter(chapters []epub.Chapter, idx, startOffset int, reader *bufio.Re
 
 	currentOffset := startOffset
 	for currentOffset < len(lines) {
-		end := currentOffset + pageSize
-		if end > len(lines) {
-			end = len(lines)
-		}
-		fmt.Println()
-		for _, line := range lines[currentOffset:end] {
-			fmt.Println(line)
-		}
-		displayedUpTo := end
+		clearScreen()
+		var displayedUpTo int
 
-		if end < len(lines) {
-			fmt.Print("\n--- Enter=more, n=next, p=prev, m=menu, q=quit --- ")
+		// Minimal header
+		fmt.Printf("%s\n\n", truncate(ch.Title, 70))
+
+		if twoCol {
+			leftEnd := currentOffset + pageSize
+			if leftEnd > len(lines) {
+				leftEnd = len(lines)
+			}
+			rightEnd := leftEnd + pageSize
+			if rightEnd > len(lines) {
+				rightEnd = len(lines)
+			}
+
+			left := lines[currentOffset:leftEnd]
+			right := lines[leftEnd:rightEnd]
+
+			maxRows := len(left)
+			if len(right) > maxRows {
+				maxRows = len(right)
+			}
+			for i := 0; i < maxRows; i++ {
+				l := ""
+				if i < len(left) {
+					l = left[i]
+				}
+				r := ""
+				if i < len(right) {
+					r = right[i]
+				}
+				if len(l) > colWidth {
+					l = l[:colWidth-3] + "..."
+				}
+				if len(r) > colWidth {
+					r = r[:colWidth-3] + "..."
+				}
+				fmt.Printf("%-*s  %s\n", colWidth, l, r)
+			}
+			displayedUpTo = rightEnd
+		} else {
+			end := currentOffset + pageSize
+			if end > len(lines) {
+				end = len(lines)
+			}
+			for _, line := range lines[currentOffset:end] {
+				fmt.Println(line)
+			}
+			displayedUpTo = end
+		}
+
+		// Minimal status line
+		pct := 0
+		if len(lines) > 0 {
+			pct = displayedUpTo * 100 / len(lines)
+		}
+		if pct > 100 {
+			pct = 100
+		}
+		status := fmt.Sprintf("Ch %d/%d  •  %d%%  •  [n]ext [p]rev [m]enu [q]uit",
+			idx+1, len(chapters), pct)
+		fmt.Printf("\n%s\n", status)
+
+		if displayedUpTo < len(lines) {
+			fmt.Print("› ")
 			input, _ := reader.ReadString('\n')
 			input = strings.TrimSpace(strings.ToLower(input))
 			switch input {
@@ -199,11 +253,9 @@ func readChapter(chapters []epub.Chapter, idx, startOffset int, reader *bufio.Re
 			case "q", "quit":
 				return "quit", displayedUpTo
 			}
-			// Enter or other → continue
 			currentOffset = displayedUpTo
 		} else {
-			// End of chapter
-			fmt.Print("\n--- End of chapter (Enter=next chapter, m=menu, p=prev, q=quit) --- ")
+			fmt.Print("› ")
 			input, _ := reader.ReadString('\n')
 			input = strings.TrimSpace(strings.ToLower(input))
 			switch input {
@@ -216,31 +268,50 @@ func readChapter(chapters []epub.Chapter, idx, startOffset int, reader *bufio.Re
 			case "q", "quit":
 				return "quit", displayedUpTo
 			default:
-				return "next", displayedUpTo // Enter or anything else → next chapter
+				return "next", displayedUpTo
 			}
 		}
 	}
 	return "menu", currentOffset
 }
 
-func getPageSize() int {
+func clearScreen() {
+	fmt.Print("\033[2J\033[H")
+}
+
+func getLayout() (pageSize int, twoCol bool, colWidth int) {
 	fd := int(os.Stdout.Fd())
+	width, height := 80, 24
 	if term.IsTerminal(fd) {
-		_, height, err := term.GetSize(fd)
-		if err == nil && height > 10 {
-			// Leave room for prompt and status lines
-			usable := height - 6
-			if usable < 10 {
-				usable = 10
-			}
-			// Cap so very tall screens don't show an enormous wall of text
-			if usable > 60 {
-				usable = 60
-			}
-			return usable
+		if w, h, err := term.GetSize(fd); err == nil {
+			width, height = w, h
 		}
 	}
-	return 18 // fallback
+
+	// Page size based on height
+	usableH := height - 6
+	if usableH < 10 {
+		usableH = 10
+	}
+	if usableH > 60 {
+		usableH = 60
+	}
+	pageSize = usableH
+
+	// Two-column if wide enough
+	const minTwoColWidth = 120
+	const gutter = 4
+	if width >= minTwoColWidth {
+		twoCol = true
+		colWidth = (width - gutter) / 2
+		if colWidth < 40 {
+			colWidth = 40
+		}
+	} else {
+		twoCol = false
+		colWidth = width - 2
+	}
+	return
 }
 
 func truncate(s string, max int) string {
