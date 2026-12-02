@@ -7,7 +7,7 @@ A lightweight terminal EPUB reader written in Go.
 - Open and read EPUB files in the terminal
 - Cleaner reading pane with minimal status line (chapter X/Y • percentage)
 - Instant `m` toggle to a highlighted TOC
-- Two-column layout when the terminal is wide enough (≥120 columns)
+- Automatic word wrapping to fit the terminal width
 - Adaptive page size based on terminal height
 - Progress saving (resumes last chapter + line offset)
 - Auto-advance to the next chapter when you finish the current one

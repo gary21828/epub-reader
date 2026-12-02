@@ -163,74 +163,48 @@ func showChapterMenu(chapters []epub.Chapter, current int, reader *bufio.Reader)
 func readChapter(chapters []epub.Chapter, idx, startOffset int, reader *bufio.Reader) (string, int) {
 	ch := chapters[idx]
 	lines := strings.Split(ch.Content, "\n")
-	pageSize, twoCol, colWidth := getLayout()
+	pageSize, colWidth := getLayout()
 
-	// Clamp offset
-	if startOffset < 0 {
-		startOffset = 0
+	// Pre-wrap everything so pagination is on display lines
+	var displayLines []string
+	for _, line := range lines {
+		displayLines = append(displayLines, wrapText(line, colWidth)...)
 	}
-	if startOffset >= len(lines) {
-		startOffset = 0
+	if len(displayLines) == 0 {
+		displayLines = []string{""}
 	}
 
-	currentOffset := startOffset
-	for currentOffset < len(lines) {
+	// Map original offset to a display-line offset (approximate)
+	startDisplay := 0
+	if startOffset > 0 && startOffset < len(lines) {
+		count := 0
+		for i := 0; i < startOffset && i < len(lines); i++ {
+			count += len(wrapText(lines[i], colWidth))
+		}
+		startDisplay = count
+	}
+	if startDisplay >= len(displayLines) {
+		startDisplay = 0
+	}
+
+	currentDisplay := startDisplay
+	for currentDisplay < len(displayLines) {
 		clearScreen()
-		var displayedUpTo int
-
-		// Minimal header
 		fmt.Printf("%s\n\n", truncate(ch.Title, 70))
 
-		if twoCol {
-			leftEnd := currentOffset + pageSize
-			if leftEnd > len(lines) {
-				leftEnd = len(lines)
-			}
-			rightEnd := leftEnd + pageSize
-			if rightEnd > len(lines) {
-				rightEnd = len(lines)
-			}
-
-			left := lines[currentOffset:leftEnd]
-			right := lines[leftEnd:rightEnd]
-
-			maxRows := len(left)
-			if len(right) > maxRows {
-				maxRows = len(right)
-			}
-			for i := 0; i < maxRows; i++ {
-				l := ""
-				if i < len(left) {
-					l = left[i]
-				}
-				r := ""
-				if i < len(right) {
-					r = right[i]
-				}
-				if len(l) > colWidth {
-					l = l[:colWidth-3] + "..."
-				}
-				if len(r) > colWidth {
-					r = r[:colWidth-3] + "..."
-				}
-				fmt.Printf("%-*s  %s\n", colWidth, l, r)
-			}
-			displayedUpTo = rightEnd
-		} else {
-			end := currentOffset + pageSize
-			if end > len(lines) {
-				end = len(lines)
-			}
-			for _, line := range lines[currentOffset:end] {
-				fmt.Println(line)
-			}
-			displayedUpTo = end
+		end := currentDisplay + pageSize
+		if end > len(displayLines) {
+			end = len(displayLines)
 		}
+		for _, dl := range displayLines[currentDisplay:end] {
+			fmt.Println(dl)
+		}
+		currentDisplay = end
 
-		// Minimal status line
+		// Progress as percentage of display lines
 		pct := 0
-		if len(lines) > 0 {
-			pct = displayedUpTo * 100 / len(lines)
+		if len(displayLines) > 0 {
+			pct = currentDisplay * 100 / len(displayLines)
 		}
 		if pct > 100 {
 			pct = 100
@@ -239,47 +213,97 @@ func readChapter(chapters []epub.Chapter, idx, startOffset int, reader *bufio.Re
 			idx+1, len(chapters), pct)
 		fmt.Printf("\n%s\n", status)
 
-		if displayedUpTo < len(lines) {
+		// Map back to original line offset for saving
+		origOffset := 0
+		acc := 0
+		for origOffset < len(lines) && acc < currentDisplay {
+			acc += len(wrapText(lines[origOffset], colWidth))
+			origOffset++
+		}
+
+		if currentDisplay < len(displayLines) {
 			fmt.Print("› ")
 			input, _ := reader.ReadString('\n')
 			input = strings.TrimSpace(strings.ToLower(input))
 			switch input {
 			case "n", "next":
-				return "next", displayedUpTo
+				return "next", origOffset
 			case "p", "prev":
-				return "prev", displayedUpTo
+				return "prev", origOffset
 			case "m", "menu":
-				return "menu", displayedUpTo
+				return "menu", origOffset
 			case "q", "quit":
-				return "quit", displayedUpTo
+				return "quit", origOffset
 			}
-			currentOffset = displayedUpTo
+			// Enter continues
 		} else {
 			fmt.Print("› ")
 			input, _ := reader.ReadString('\n')
 			input = strings.TrimSpace(strings.ToLower(input))
 			switch input {
 			case "n", "next":
-				return "next", displayedUpTo
+				return "next", origOffset
 			case "p", "prev":
-				return "prev", displayedUpTo
+				return "prev", origOffset
 			case "m", "menu":
-				return "menu", displayedUpTo
+				return "menu", origOffset
 			case "q", "quit":
-				return "quit", displayedUpTo
+				return "quit", origOffset
 			default:
-				return "next", displayedUpTo
+				return "next", origOffset
 			}
 		}
 	}
-	return "menu", currentOffset
+	return "menu", len(lines)
+}
+
+func wrapText(s string, width int) []string {
+	if width <= 0 {
+		return []string{s}
+	}
+	words := strings.Fields(s)
+	if len(words) == 0 {
+		return []string{""}
+	}
+	var lines []string
+	current := ""
+	for _, w := range words {
+		// Hard-break words that are longer than the column
+		for len(w) > width {
+			if current != "" {
+				lines = append(lines, current)
+				current = ""
+			}
+			lines = append(lines, w[:width])
+			w = w[width:]
+		}
+		if current == "" {
+			current = w
+		} else if len(current)+1+len(w) <= width {
+			current += " " + w
+		} else {
+			lines = append(lines, current)
+			current = w
+		}
+	}
+	if current != "" {
+		lines = append(lines, current)
+	}
+	return lines
+}
+
+func padRight(s string, width int) string {
+	if len(s) >= width {
+		return s[:width]
+	}
+	return s + strings.Repeat(" ", width-len(s))
 }
 
 func clearScreen() {
 	fmt.Print("\033[2J\033[H")
 }
 
-func getLayout() (pageSize int, twoCol bool, colWidth int) {
+func getLayout() (pageSize int, colWidth int) {
 	fd := int(os.Stdout.Fd())
 	width, height := 80, 24
 	if term.IsTerminal(fd) {
@@ -298,18 +322,10 @@ func getLayout() (pageSize int, twoCol bool, colWidth int) {
 	}
 	pageSize = usableH
 
-	// Two-column if wide enough
-	const minTwoColWidth = 120
-	const gutter = 4
-	if width >= minTwoColWidth {
-		twoCol = true
-		colWidth = (width - gutter) / 2
-		if colWidth < 40 {
-			colWidth = 40
-		}
-	} else {
-		twoCol = false
-		colWidth = width - 2
+	// Single column with a small margin
+	colWidth = width - 4
+	if colWidth < 40 {
+		colWidth = 40
 	}
 	return
 }
