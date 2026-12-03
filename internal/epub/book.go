@@ -98,23 +98,35 @@ func htmlToText(htmlStr string) string {
 	}
 
 	var b strings.Builder
+	var last byte
+	write := func(s string) {
+		if s == "" {
+			return
+		}
+		b.WriteString(s)
+		last = s[len(s)-1]
+	}
+	newline := func() {
+		if b.Len() > 0 && last != '\n' {
+			write("\n")
+		}
+	}
+
 	var walk func(*html.Node)
 	walk = func(n *html.Node) {
 		if n.Type == html.TextNode {
 			text := strings.TrimSpace(n.Data)
 			if text != "" {
-				if b.Len() > 0 && !strings.HasSuffix(b.String(), "\n") {
-					b.WriteString(" ")
+				if b.Len() > 0 && last != '\n' {
+					write(" ")
 				}
-				b.WriteString(text)
+				write(text)
 			}
 		}
 		if n.Type == html.ElementNode {
 			switch n.Data {
 			case "p", "div", "br", "h1", "h2", "h3", "h4", "h5", "h6", "li":
-				if b.Len() > 0 && !strings.HasSuffix(b.String(), "\n") {
-					b.WriteString("\n")
-				}
+				newline()
 			}
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
@@ -123,9 +135,7 @@ func htmlToText(htmlStr string) string {
 		if n.Type == html.ElementNode {
 			switch n.Data {
 			case "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li":
-				if b.Len() > 0 && !strings.HasSuffix(b.String(), "\n") {
-					b.WriteString("\n")
-				}
+				newline()
 			}
 		}
 	}
