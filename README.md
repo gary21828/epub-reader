@@ -4,7 +4,7 @@ A lightweight terminal EPUB reader written in Go.
 
 ## Status
 
-Interactive two-pane reader. Opens an EPUB and shows the chapter table on the left with the chapter text on the right.
+Interactive two-pane reader with a file selector. Opens an EPUB and shows the chapter table on the left with the chapter text on the right.
 
 ## Build
 
@@ -18,9 +18,25 @@ go build -o epub-reader ./cmd/epub-reader
 ./epub-reader path/to/book.epub
 ```
 
+Or run it with no arguments to pick a book from a file selector:
+
+```bash
+./epub-reader
+```
+
+The selector has three panels: files in the current folder, the last 10 opened
+books, and details for the highlighted entry. If stdin is not a terminal, it
+prompts for a path instead:
+
+```bash
+printf 'path/to/book.epub\n' | ./epub-reader
+```
+
 ## Features
 
 - Metadata (title, author)
+- **File selector** when no EPUB path is given: three panels for files, the last 10 opened books, and details
+- **Switch books** while reading (`s`): save position, close the current book, and open the selector
 - **Two-pane reading view**: table of contents on the left, chapter text on the right
 - The TOC stays in sync with the current chapter and scrolls to keep it visible
 - **Chapter table** (`m`): arrow-key navigation, direct chapter-number jump, and a live preview on the right
@@ -35,6 +51,20 @@ go build -o epub-reader ./cmd/epub-reader
 
 ## Controls
 
+File selector:
+
+| Key | Action |
+| --- | --- |
+| `Tab` / `→` | Switch to the recent-books panel (`←` returns to files) |
+| `↑` / `↓` or `j` / `k` | Move selection in the active panel |
+| `PgUp` / `PgDn` | Page through the active panel |
+| `Enter` | Open a folder, read the highlighted EPUB, or open a recent book |
+| `←` / `h` / `Backspace` | Go to the parent folder (files panel) |
+| `q` | Cancel |
+
+The recent-books list is stored in the user config dir and keeps the last 10
+books you opened, most recent first.
+
 Reading (keys act immediately—no Enter needed):
 
 | Key | Action |
@@ -46,7 +76,12 @@ Reading (keys act immediately—no Enter needed):
 | `b` | Toggle a bookmark on the current page |
 | `B` | Open the bookmark list |
 | `m` | Open the chapter table |
+| `s` | Switch book: save position, close this book, and open the file selector |
 | `q` | Quit (saves progress) |
+
+Switching books saves the current position and bookmarks, then opens the file
+selector. Picking a new book closes the old one; cancelling returns to reading.
+The next time you open the book, the resume prompt offers the saved position.
 
 Chapter table:
 
