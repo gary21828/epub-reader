@@ -49,15 +49,9 @@ func (p *Progress) RemoveBookmark(i int) {
 	p.Bookmarks = append(p.Bookmarks[:i], p.Bookmarks[i+1:]...)
 }
 
-// filePath returns the progress file path for a given epub path.
-func filePath(epubPath string) (string, error) {
-	abs, err := filepath.Abs(epubPath)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256([]byte(abs))
-	hash := hex.EncodeToString(sum[:8]) // short hash is enough
-
+// configFile returns the path of a file in the app's config directory,
+// creating the directory if needed.
+func configFile(name string) (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		dir = "."
@@ -66,7 +60,18 @@ func filePath(epubPath string) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, hash+".json"), nil
+	return filepath.Join(dir, name), nil
+}
+
+// filePath returns the progress file path for a given epub path.
+func filePath(epubPath string) (string, error) {
+	abs, err := filepath.Abs(epubPath)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(abs))
+	hash := hex.EncodeToString(sum[:8]) // short hash is enough
+	return configFile(hash + ".json")
 }
 
 // Exists reports whether saved progress exists for the given epub path.
