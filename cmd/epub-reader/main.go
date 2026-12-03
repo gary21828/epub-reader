@@ -36,18 +36,44 @@ type cellLine struct {
 }
 
 func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprintf(os.Stderr, "Usage: %s <epub-file>\n", os.Args[0])
-		os.Exit(1)
+	reader := bufio.NewReader(os.Stdin)
+
+	epubPath := ""
+	if len(os.Args) >= 2 {
+		epubPath = os.Args[1]
+	} else {
+		chosen, ok := selectEPUB(reader)
+		if !ok {
+			fmt.Fprintln(os.Stderr, "No EPUB selected.")
+			return
+		}
+		epubPath = chosen
+		clearScreen()
 	}
 
-	epubPath := os.Args[1]
+	// Reading one book at a time; "switch book" returns the next path.
+	for epubPath != "" {
+		next, err := readBook(epubPath, reader)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			return
+		}
+		epubPath = next
+		if epubPath != "" {
+			clearScreen()
+		}
+	}
+}
+
+// readBook opens and reads one book. It returns the path of another book to
+// open, or "" when the app should exit.
+func readBook(epubPath string, reader *bufio.Reader) (string, error) {
 	book, err := epub.Open(epubPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error opening EPUB: %v\n", err)
-		os.Exit(1)
+		return "", fmt.Errorf("open epub: %w", err)
 	}
 	defer book.Close()
+	progress.RecentAdd(epubPath)
 
 	fmt.Printf("Title:  %s\n", book.Title())
 	fmt.Printf("Author: %s\n\n", book.Author())
@@ -55,11 +81,10 @@ func main() {
 	chapters := book.Chapters()
 	if len(chapters) == 0 {
 		fmt.Println("No chapters found.")
-		return
+		return "", nil
 	}
 
 	prog, _ := progress.Load(epubPath)
-	reader := bufio.NewReader(os.Stdin)
 
 	// Drop bookmarks that point outside this book (e.g. the file changed).
 	if len(prog.Bookmarks) > 0 {
@@ -110,7 +135,7 @@ func main() {
 				fmt.Println("End of book.")
 				chosen := showChapterMenu(chapters, current, prog.Bookmarks, reader)
 				if chosen < 0 {
-					return
+					return "", nil
 				}
 				current = chosen
 				offset = 0
@@ -146,8 +171,16 @@ func main() {
 				offset = bm.Offset
 				save()
 			}
+		case "selector":
+			// Position is already saved above; close this book and pick another.
+			chosen, ok := selectEPUB(reader)
+			if !ok {
+				notice = "Switch cancelled"
+				continue
+			}
+			return chosen, nil
 		case "quit":
-			return
+			return "", nil
 		default:
 			// Finished the chapter normally: advance to the next one.
 			if current+1 < len(chapters) {
@@ -158,7 +191,7 @@ func main() {
 				fmt.Println("End of book.")
 				chosen := showChapterMenu(chapters, current, prog.Bookmarks, reader)
 				if chosen < 0 {
-					return
+					return "", nil
 				}
 				current = chosen
 				offset = 0
@@ -374,6 +407,8 @@ func readRawKey(reader *bufio.Reader) (string, error) {
 	switch {
 	case b == '\r' || b == '\n':
 		return "enter", nil
+	case b == '\t':
+		return "tab", nil
 	case b == 0x7f || b == 0x08:
 		return "backspace", nil
 	case b == 0x03:
@@ -452,6 +487,8 @@ func readChapterCommand(reader *bufio.Reader) (string, error) {
 			return "bookmark", nil
 		case "B":
 			return "bookmarks", nil
+		case "s":
+			return "selector", nil
 		case "q", "ctrl-c":
 			return "quit", nil
 		case "left", "pgup":
@@ -480,6 +517,8 @@ func readChapterCommand(reader *bufio.Reader) (string, error) {
 		return "bookmark", nil
 	case "bookmarks", "blist":
 		return "bookmarks", nil
+	case "s", "switch", "selector":
+		return "selector", nil
 	case "q", "quit":
 		return "quit", nil
 	case "pgup", "pageup":
@@ -717,7 +756,7 @@ func readChapter(chapters []epub.Chapter, idx, startOffset int, bookmarks []prog
 		if pct > 100 {
 			pct = 100
 		}
-		status := fmt.Sprintf("Ch %d/%d • %d%% • ↑/↓ ch PgUp/PgDn pg [b]mark [B]list [m]enu [q]uit",
+		status := fmt.Sprintf("Ch %d/%d • %d%% • ↑↓ch PgUp/PgDn pg b-mark B-list m-menu s-switch q-quit",
 			idx+1, len(chapters), pct)
 		if notice != "" {
 			status = fmt.Sprintf("%s  •  Ch %d/%d  •  %d%%", notice, idx+1, len(chapters), pct)
@@ -742,6 +781,8 @@ func readChapter(chapters []epub.Chapter, idx, startOffset int, bookmarks []prog
 			return "bookmark", origOffset
 		case "bookmarks":
 			return "bookmarks", origOffset
+		case "selector":
+			return "selector", origOffset
 		case "quit":
 			return "quit", origOffset
 		case "pageup":
@@ -874,7 +915,7 @@ func chapterPreview(ch epub.Chapter, width, rows int) []string {
 func renderScreen(lay layout, leftHeader, rightHeader string, left []cellLine, right []string, footer string) {
 	clearScreen()
 	printLine(joinRow(lay, cellLine{text: leftHeader, style: ansiBold}, cellLine{text: rightHeader, style: ansiBold}))
-	printLine(rule(lay))
+	printLine(rule(lay, "┬"))
 	for i := 0; i < lay.pageSize; i++ {
 		var l cellLine
 		if i < len(left) {
@@ -886,7 +927,7 @@ func renderScreen(lay layout, leftHeader, rightHeader string, left []cellLine, r
 		}
 		printLine(joinRow(lay, l, cellLine{text: r}))
 	}
-	printLine(rule(lay))
+	printLine(rule(lay, "┴"))
 	printLine(fit(footer, lay.width))
 }
 
@@ -907,8 +948,11 @@ func joinRow(lay layout, left, right cellLine) string {
 	return l + strings.Repeat(" ", lay.gap/2) + "│" + strings.Repeat(" ", lay.gap-lay.gap/2-1) + r
 }
 
-func rule(lay layout) string {
-	return strings.Repeat("─", lay.leftWidth) + "─┼─" + strings.Repeat("─", lay.rightWidth)
+// rule draws a horizontal border. joiner is "┬" for the top rule and "┴" for
+// the bottom rule, so the vertical dividers stop at the border instead of
+// running through it.
+func rule(lay layout, joiner string) string {
+	return strings.Repeat("─", lay.leftWidth) + "─" + joiner + "─" + strings.Repeat("─", lay.rightWidth)
 }
 
 // runeWidth returns the number of terminal columns a rune occupies. It is a
