@@ -4,8 +4,11 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"unicode"
 
 	"cli-epub-reader/internal/epub"
@@ -17,6 +20,12 @@ const (
 	ansiReset   = "\033[0m"
 	ansiBold    = "\033[1m"
 	ansiReverse = "\033[7m"
+
+	clearFrame     = "\033[2J\033[H"
+	enterAltScreen = "\033[?1049h"
+	leaveAltScreen = "\033[?1049l"
+	enableMouse    = "\033[?1000h\033[?1006h"
+	disableMouse   = "\033[?1006l\033[?1000l"
 )
 
 // layout describes the geometry of the two-pane screen.
@@ -36,6 +45,14 @@ type cellLine struct {
 }
 
 func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
+}
+
+func run() error {
+	restore := openAlternateScreen()
+	defer restore()
 	reader := bufio.NewReader(os.Stdin)
 
 	epubPath := ""
@@ -44,8 +61,7 @@ func main() {
 	} else {
 		chosen, ok := selectEPUB(reader)
 		if !ok {
-			fmt.Fprintln(os.Stderr, "No EPUB selected.")
-			return
+			return fmt.Errorf("No EPUB selected.")
 		}
 		epubPath = chosen
 		clearScreen()
@@ -55,14 +71,14 @@ func main() {
 	for epubPath != "" {
 		next, err := readBook(epubPath, reader)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return
+			return fmt.Errorf("Error: %w", err)
 		}
 		epubPath = next
 		if epubPath != "" {
 			clearScreen()
 		}
 	}
+	return nil
 }
 
 // readBook opens and reads one book. It returns the path of another book to
@@ -80,8 +96,7 @@ func readBook(epubPath string, reader *bufio.Reader) (string, error) {
 
 	chapters := book.Chapters()
 	if len(chapters) == 0 {
-		fmt.Println("No chapters found.")
-		return "", nil
+		return "", fmt.Errorf("no chapters found")
 	}
 
 	prog, _ := progress.Load(epubPath)
@@ -119,9 +134,11 @@ func readBook(epubPath string, reader *bufio.Reader) (string, error) {
 	}
 
 	notice := ""
+	startOnLastPage := false
 	for {
-		action, newOffset := readChapter(chapters, current, offset, prog.Bookmarks, notice, reader)
+		action, newOffset := readChapter(chapters, current, offset, startOnLastPage, prog.Bookmarks, notice, reader)
 		notice = ""
+		startOnLastPage = false
 		offset = newOffset
 		save()
 
@@ -148,6 +165,9 @@ func readBook(epubPath string, reader *bufio.Reader) (string, error) {
 				save()
 			}
 			// At the first chapter: keep the current page.
+		case "previous-page":
+			current--
+			startOnLastPage = true
 		case "menu":
 			if chosen := showChapterMenu(chapters, current, prog.Bookmarks, reader); chosen >= 0 {
 				current = chosen
@@ -181,22 +201,6 @@ func readBook(epubPath string, reader *bufio.Reader) (string, error) {
 			return chosen, nil
 		case "quit":
 			return "", nil
-		default:
-			// Finished the chapter normally: advance to the next one.
-			if current+1 < len(chapters) {
-				current++
-				offset = 0
-				save()
-			} else {
-				fmt.Println("End of book.")
-				chosen := showChapterMenu(chapters, current, prog.Bookmarks, reader)
-				if chosen < 0 {
-					return "", nil
-				}
-				current = chosen
-				offset = 0
-				save()
-			}
 		}
 	}
 }
@@ -431,18 +435,32 @@ func readEscapeSequence(reader *bufio.Reader) (string, error) {
 	if b2 != '[' && b2 != 'O' {
 		return "unknown", nil
 	}
-	var seq []byte
+	var sequence [32]byte
+	length := 0
 	for {
 		c, err := reader.ReadByte()
 		if err != nil {
 			return "", err
 		}
-		seq = append(seq, c)
-		if (c >= 0x40 && c <= 0x7e) || len(seq) > 16 {
+		if length < len(sequence) {
+			sequence[length] = c
+			length++
+		}
+		if c >= 0x40 && c <= 0x7e {
 			break
 		}
 	}
+	if length == len(sequence) {
+		return "unknown", nil
+	}
+	seq := sequence[:length]
 	final := seq[len(seq)-1]
+	if b2 == '[' && seq[0] == '<' {
+		if final == 'M' {
+			return readMouseWheel(seq[1 : len(seq)-1]), nil
+		}
+		return "unknown", nil
+	}
 	switch final {
 	case 'A':
 		return "up", nil
@@ -463,12 +481,25 @@ func readEscapeSequence(reader *bufio.Reader) (string, error) {
 	return "unknown", nil
 }
 
+func readMouseWheel(report []byte) string {
+	button, _, ok := strings.Cut(string(report), ";")
+	code, err := strconv.Atoi(button)
+	if !ok || err != nil {
+		return "unknown"
+	}
+	const modifiers = 4 | 8 | 16
+	switch code &^ modifiers {
+	case 64:
+		return "wheel-up"
+	case 65:
+		return "wheel-down"
+	}
+	return "unknown"
+}
+
 // readChapterCommand reads one reading-view command. On a terminal a single
 // keypress is used; otherwise a line is read so piped input still works.
-func readChapterCommand(reader *bufio.Reader) (string, error) {
-	restore, raw := makeRawIfTerminal()
-	defer restore()
-
+func readChapterCommand(reader *bufio.Reader, raw bool) (string, error) {
 	if raw {
 		key, err := readRawKey(reader)
 		if err != nil {
@@ -491,9 +522,9 @@ func readChapterCommand(reader *bufio.Reader) (string, error) {
 			return "selector", nil
 		case "q", "ctrl-c":
 			return "quit", nil
-		case "left", "pgup":
+		case "left", "pgup", "wheel-up":
 			return "pageup", nil
-		case "right", "pgdn":
+		case "right", "pgdn", "wheel-down":
 			return "pagedown", nil
 		}
 		return "ignore", nil
@@ -698,6 +729,47 @@ func makeRawIfTerminal() (restore func(), raw bool) {
 	return func() { term.Restore(fd, oldState) }, true
 }
 
+func supportsAlternateScreen() bool {
+	return os.Getenv("TERM") != "dumb" &&
+		term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+}
+
+func openAlternateScreen() func() {
+	if !supportsAlternateScreen() {
+		return func() {}
+	}
+	fd := int(os.Stdin.Fd())
+	state, err := term.GetState(fd)
+	if err != nil {
+		return func() {}
+	}
+
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	fmt.Print(enterAltScreen)
+	var once sync.Once
+	cleanup := func() {
+		once.Do(func() {
+			term.Restore(fd, state)
+			fmt.Print(disableMouse + leaveAltScreen)
+		})
+	}
+	done := make(chan struct{})
+	go func() {
+		select {
+		case sig := <-signals:
+			cleanup()
+			os.Exit(128 + int(sig.(syscall.Signal)))
+		case <-done:
+		}
+	}()
+	return func() {
+		cleanup()
+		signal.Stop(signals)
+		close(done)
+	}
+}
+
 // wrapChapter pre-wraps a chapter and maps each display line back to the
 // original content line for progress saving.
 func wrapChapter(ch epub.Chapter, width int) (display []string, orig []int) {
@@ -730,12 +802,23 @@ func displayOffset(orig []int, lineOffset int) int {
 // readChapter pages through a chapter starting at the given line offset while
 // keeping the table of contents visible on the left.
 // Returns the action and the original line offset of the displayed page.
-func readChapter(chapters []epub.Chapter, idx, startOffset int, bookmarks []progress.Bookmark, notice string, reader *bufio.Reader) (string, int) {
+func readChapter(chapters []epub.Chapter, idx, startOffset int, startOnLastPage bool, bookmarks []progress.Bookmark, notice string, reader *bufio.Reader) (string, int) {
 	ch := chapters[idx]
 	lay := getLayout()
 	displayLines, displayOrig := wrapChapter(ch, lay.rightWidth)
 	currentDisplay := displayOffset(displayOrig, startOffset)
+	if startOnLastPage {
+		currentDisplay = (len(displayLines) - 1) / lay.pageSize * lay.pageSize
+	}
 	marks := bookmarkChapters(bookmarks)
+	left := chapterPaneLines(chapters, idx, lay.pageSize, marks)
+
+	restore, raw := makeRawIfTerminal()
+	defer restore()
+	if raw && supportsAlternateScreen() {
+		fmt.Print(enableMouse)
+		defer fmt.Print(disableMouse)
+	}
 
 	for currentDisplay < len(displayLines) {
 		end := currentDisplay + lay.pageSize
@@ -746,16 +829,9 @@ func readChapter(chapters []epub.Chapter, idx, startOffset int, bookmarks []prog
 		// Original line offset for the start of this page.
 		origOffset := displayOrig[currentDisplay]
 
-		left := chapterPaneLines(chapters, idx, lay.pageSize, marks)
 		right := displayLines[currentDisplay:end]
 
-		pct := 0
-		if len(displayLines) > 0 {
-			pct = end * 100 / len(displayLines)
-		}
-		if pct > 100 {
-			pct = 100
-		}
+		pct := end * 100 / len(displayLines)
 		status := fmt.Sprintf("Ch %d/%d • %d%% • ↑↓ch PgUp/PgDn pg b-mark B-list m-menu s-switch q-quit",
 			idx+1, len(chapters), pct)
 		if notice != "" {
@@ -766,7 +842,7 @@ func readChapter(chapters []epub.Chapter, idx, startOffset int, bookmarks []prog
 		renderScreen(lay, "CONTENTS", ch.Title, left, right, status)
 
 		fmt.Print("› ")
-		cmd, err := readChapterCommand(reader)
+		cmd, err := readChapterCommand(reader, raw)
 		if err != nil {
 			return "quit", origOffset
 		}
@@ -786,10 +862,10 @@ func readChapter(chapters []epub.Chapter, idx, startOffset int, bookmarks []prog
 		case "quit":
 			return "quit", origOffset
 		case "pageup":
-			currentDisplay -= lay.pageSize
-			if currentDisplay < 0 {
-				currentDisplay = 0
+			if currentDisplay == 0 && idx > 0 {
+				return "previous-page", origOffset
 			}
+			currentDisplay = max(0, currentDisplay-lay.pageSize)
 			continue
 		case "ignore":
 			continue
@@ -913,9 +989,10 @@ func chapterPreview(ch epub.Chapter, width, rows int) []string {
 // rule, and a footer/status line. It uses explicit CRLF so it also renders
 // correctly while the terminal is in raw mode (where OPOST is disabled).
 func renderScreen(lay layout, leftHeader, rightHeader string, left []cellLine, right []string, footer string) {
-	clearScreen()
-	printLine(joinRow(lay, cellLine{text: leftHeader, style: ansiBold}, cellLine{text: rightHeader, style: ansiBold}))
-	printLine(rule(lay, "┬"))
+	var frame strings.Builder
+	frame.WriteString(clearFrame)
+	writeLine(&frame, joinRow(lay, cellLine{text: leftHeader, style: ansiBold}, cellLine{text: rightHeader, style: ansiBold}))
+	writeLine(&frame, rule(lay, "┬"))
 	for i := 0; i < lay.pageSize; i++ {
 		var l cellLine
 		if i < len(left) {
@@ -925,14 +1002,16 @@ func renderScreen(lay layout, leftHeader, rightHeader string, left []cellLine, r
 		if i < len(right) {
 			r = right[i]
 		}
-		printLine(joinRow(lay, l, cellLine{text: r}))
+		writeLine(&frame, joinRow(lay, l, cellLine{text: r}))
 	}
-	printLine(rule(lay, "┴"))
-	printLine(fit(footer, lay.width))
+	writeLine(&frame, rule(lay, "┴"))
+	writeLine(&frame, fit(footer, lay.width))
+	fmt.Print(frame.String())
 }
 
-func printLine(s string) {
-	fmt.Print(s, "\r\n")
+func writeLine(frame *strings.Builder, s string) {
+	frame.WriteString(s)
+	frame.WriteString("\r\n")
 }
 
 // joinRow combines one left-pane cell and one right-pane cell.
@@ -1100,7 +1179,7 @@ func wrapText(s string, width int) []string {
 }
 
 func clearScreen() {
-	fmt.Print("\033[2J\033[H")
+	fmt.Print(clearFrame)
 }
 
 func getLayout() layout {

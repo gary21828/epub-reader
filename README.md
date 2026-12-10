@@ -4,7 +4,7 @@ A lightweight terminal EPUB reader written in Go.
 
 ## Status
 
-Interactive two-pane reader with a file selector. Opens an EPUB and shows the chapter table on the left with the chapter text on the right.
+Early interactive version. Opens an EPUB and shows a two-pane reading view: the chapter table on the left and the chapter text on the right.
 
 ## Build
 
@@ -32,11 +32,10 @@ prompts for a path instead:
 printf 'path/to/book.epub\n' | ./epub-reader
 ```
 
-## Features
+## Current features
 
 - Metadata (title, author)
 - **File selector** when no EPUB path is given: three panels for files, the last 10 opened books, and details
-- **Switch books** while reading (`s`): save position, close the current book, and open the selector
 - **Two-pane reading view**: table of contents on the left, chapter text on the right
 - The TOC stays in sync with the current chapter and scrolls to keep it visible
 - **Chapter table** (`m`): arrow-key navigation, direct chapter-number jump, and a live preview on the right
@@ -67,10 +66,14 @@ books you opened, most recent first.
 
 Reading (keys act immediately—no Enter needed):
 
+In terminals that support the alternate screen and mouse reporting, the reader
+preserves the shell's scrollback and uses the mouse wheel to turn book pages.
+The shell display is restored when you quit.
+
 | Key | Action |
 | --- | --- |
-| `Enter` / `PgDn` / `→` | Next page (or next chapter at the end) |
-| `PgUp` / `←` | Previous page |
+| `Enter` / `PgDn` / `→` / wheel down | Next page (or first page of the next chapter) |
+| `PgUp` / `←` / wheel up | Previous page (or last page of the previous chapter) |
 | `↓` / `n` | Next chapter |
 | `↑` / `p` | Previous chapter |
 | `b` | Toggle a bookmark on the current page |
@@ -110,6 +113,7 @@ Bookmark list:
 Bookmarks are saved in the same per-book file as reading progress, so they
 survive restarts.
 
-## License
+## Next steps
 
-MIT
+- Optional full TUI (bubbletea)
+- Search

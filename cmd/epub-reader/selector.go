@@ -220,9 +220,10 @@ func newSelectorLayout() selectorLayout {
 // renderSelector draws the three panels, their rules, and a status line. It
 // uses CRLF so the display renders correctly while stdin is in raw mode.
 func renderSelector(lay selectorLayout, leftHeader, midHeader, rightHeader cellLine, left, mid []cellLine, right []string, footer string) {
-	clearScreen()
-	printLine(joinSelector(lay, leftHeader, midHeader, rightHeader))
-	printLine(selectorRule(lay, "┬"))
+	var frame strings.Builder
+	frame.WriteString(clearFrame)
+	writeLine(&frame, joinSelector(lay, leftHeader, midHeader, rightHeader))
+	writeLine(&frame, selectorRule(lay, "┬"))
 	for i := 0; i < lay.pageSize; i++ {
 		var l, m cellLine
 		if i < len(left) {
@@ -235,10 +236,11 @@ func renderSelector(lay selectorLayout, leftHeader, midHeader, rightHeader cellL
 		if i < len(right) {
 			r = right[i]
 		}
-		printLine(joinSelector(lay, l, m, cellLine{text: r}))
+		writeLine(&frame, joinSelector(lay, l, m, cellLine{text: r}))
 	}
-	printLine(selectorRule(lay, "┴"))
-	printLine(fit(footer, lay.width))
+	writeLine(&frame, selectorRule(lay, "┴"))
+	writeLine(&frame, fit(footer, lay.width))
+	fmt.Print(frame.String())
 }
 
 func joinSelector(lay selectorLayout, a, b, c cellLine) string {

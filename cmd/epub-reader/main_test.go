@@ -8,6 +8,35 @@ import (
 	"cli-epub-reader/internal/epub"
 )
 
+func TestReadChapterCommandMouse(t *testing.T) {
+	tests := []struct {
+		name   string
+		report string
+		want   string
+	}{
+		{"wheel up", "\x1b[<64;20;10M", "pageup"},
+		{"wheel down", "\x1b[<65;20;10M", "pagedown"},
+		{"wheel with modifiers", "\x1b[<85;20;10M", "pagedown"},
+		{"horizontal wheel", "\x1b[<66;20;10M", "ignore"},
+		{"click", "\x1b[<0;20;10M", "ignore"},
+		{"release", "\x1b[<0;20;10m", "ignore"},
+		{"long report", "\x1b[<64;" + strings.Repeat("1", 32) + ";10M", "ignore"},
+		{"page up key", "\x1b[5~", "pageup"},
+		{"right arrow key", "\x1b[C", "pagedown"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reader := bufio.NewReader(strings.NewReader(tt.report + "q"))
+			if got, err := readChapterCommand(reader, true); err != nil || got != tt.want {
+				t.Fatalf("readChapterCommand() = %q, %v, want %q", got, err, tt.want)
+			}
+			if got, err := readChapterCommand(reader, true); err != nil || got != "quit" {
+				t.Fatalf("next command = %q, %v, want quit", got, err)
+			}
+		})
+	}
+}
+
 func TestDisplayWidth(t *testing.T) {
 	cases := []struct {
 		in   string
@@ -163,6 +192,23 @@ func TestReadMenuCommandLine(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("readMenuCommand(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestReadChapterCommandSwitch(t *testing.T) {
+	// Line mode (piped input).
+	r := bufio.NewReader(strings.NewReader("s\n"))
+	got, err := readChapterCommand(r, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "selector" {
+		t.Fatalf("readChapterCommand(s) = %q, want selector", got)
+	}
+
+	// Raw key from readRawKey.
+	if key, err := readRawKey(bufio.NewReader(strings.NewReader("s"))); err != nil || key != "s" {
+		t.Fatalf("readRawKey(s) = %q, %v", key, err)
 	}
 }
 
