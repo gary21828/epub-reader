@@ -8,6 +8,8 @@ Early interactive version. Opens an EPUB and shows a two-pane reading view: the 
 
 ## Build
 
+With Go 1.26 or later, run this from the repository root.
+
 ```bash
 go build -o epub-reader ./cmd/epub-reader
 ```
@@ -41,7 +43,7 @@ printf 'path/to/book.epub\n' | ./epub-reader
 - **Chapter table** (`m`): arrow-key navigation, direct chapter-number jump, and a live preview on the right
 - Improved HTML → plain text (paragraph-aware)
 - Simple pager (Enter for next page)
-- **Progress saving** (resumes last chapter + page/line offset; stored in user config dir)
+- **Progress saving** resumes at the last saved chapter and text line. A long paragraph that wraps across pages may resume at the start of that paragraph.
 - **Bookmarks**: `b` toggles the current page, `B` opens a bookmark list, and bookmarked chapters get a `*` marker in the TOC
 - **Chapter navigation** while reading: `↑`/`↓` or `n`/`p` for chapters, `PgUp`/`PgDn` or `←`/`→` for pages, `m` menu, `q` quit
 - Adaptive page size based on terminal height
@@ -79,7 +81,7 @@ The shell display is restored when you quit.
 | `b` | Toggle a bookmark on the current page |
 | `B` | Open the bookmark list |
 | `m` | Open the chapter table |
-| `s` | Switch book: save position, close this book, and open the file selector |
+| `s` | Save progress and open the file selector |
 | `q` | Quit (saves progress) |
 
 Switching books saves the current position and bookmarks, then opens the file
@@ -105,7 +107,8 @@ Bookmark list:
 | Key | Action |
 | --- | --- |
 | `↑` / `↓` or `j` / `k` | Move selection |
-| `PgUp` / `PgDn` or `p` / `n` | Next / previous page of bookmarks |
+| `PgUp` / `p` | Previous page of bookmarks |
+| `PgDn` / `n` | Next page of bookmarks |
 | `Enter` | Jump to the selected bookmark |
 | `d` | Delete the selected bookmark |
 | `q` / `b` / `B` | Back to reading |
