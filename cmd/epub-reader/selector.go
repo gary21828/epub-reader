@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"cli-epub-reader/internal/progress"
+	"epub-reader/internal/progress"
 )
 
 // fileEntry is one row in the file selector.

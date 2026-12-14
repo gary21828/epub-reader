@@ -1,4 +1,4 @@
-module cli-epub-reader
+module epub-reader
 
 go 1.26.0
 

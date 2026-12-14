@@ -49,18 +49,27 @@ func (p *Progress) RemoveBookmark(i int) {
 	p.Bookmarks = append(p.Bookmarks[:i], p.Bookmarks[i+1:]...)
 }
 
-// configFile returns the path of a file in the app's config directory,
-// creating the directory if needed.
+// configFile locates an epub-reader config file. Existing files in the
+// old directory stay in use so upgrades preserve reading history.
 func configFile(name string) (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		dir = "."
 	}
-	dir = filepath.Join(dir, "cli-epub-reader")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	currentDir := filepath.Join(dir, "epub-reader")
+	currentPath := filepath.Join(currentDir, name)
+	if _, err := os.Stat(currentPath); !os.IsNotExist(err) {
+		return currentPath, err
+	}
+
+	legacyPath := filepath.Join(dir, "cli-epub-reader", name)
+	if _, err := os.Stat(legacyPath); !os.IsNotExist(err) {
+		return legacyPath, err
+	}
+	if err := os.MkdirAll(currentDir, 0o755); err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, name), nil
+	return currentPath, nil
 }
 
 // filePath returns the progress file path for a given epub path.

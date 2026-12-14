@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"cli-epub-reader/internal/epub"
+	"epub-reader/internal/epub"
 )
 
 func TestReadChapterCommandMouse(t *testing.T) {

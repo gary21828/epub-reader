@@ -1,4 +1,4 @@
-# CLI EPUB Reader
+# epub-reader
 
 A lightweight terminal EPUB reader written in Go.
 
@@ -115,6 +115,8 @@ Bookmark list:
 
 Bookmarks are saved in the same per-book file as reading progress, so they
 survive restarts.
+New progress and recent-book files use the `epub-reader` directory under your
+user config directory. Existing files from earlier versions continue to work.
 
 ## Next steps
 

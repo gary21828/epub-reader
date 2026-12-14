@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"unicode"
 
-	"cli-epub-reader/internal/epub"
-	"cli-epub-reader/internal/progress"
+	"epub-reader/internal/epub"
+	"epub-reader/internal/progress"
 	"golang.org/x/term"
 )
 
